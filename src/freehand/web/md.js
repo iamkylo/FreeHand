@@ -815,12 +815,24 @@ function inline(source) {
     return `\u0002${maths.length - 1}\u0002`;
   });
   s = esc(s);
-  const links = [];
+  const links = [], webImgLabels = new Map();
   const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
+  const formatEmphasis = (value) => value
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
+    .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  // Format emphasis before expanding placeholders so image paths/alts with _ or * stay intact;
+  // keep web images as plain labels inside links so outer anchors never nest another <a>.
+  const expandLabel = (value) => formatEmphasis(value)
+    .replace(/\u0001(\d+)\u0001/g, (_, i) => webImgLabels.has(i) ? webImgLabels.get(i) : links[i]);
   // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
-  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
-    ? webLink(src, alt || src)
-    : `<img class="md-img" alt="${alt}" data-path="${src}">`));
+  s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => {
+    if (!/^https?:\/\//.test(src)) return hold(`<img class="md-img" alt="${alt}" data-path="${src}">`);
+    webImgLabels.set(String(links.length), alt || src);
+    return hold(webLink(src, alt || src));
+  });
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
   const link = (href, text) => hold(webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
@@ -829,20 +841,15 @@ function inline(source) {
   s = s.replace(destination, (whole, text, raw) => {
     const href = raw.startsWith("&lt;") ? raw.slice(4, -4) : raw;
     if (!href || /[\u0000-\u0003]/.test(href)) return whole;
-    if (/^https?:\/\//i.test(href)) return link(href, text);
+    if (/^https?:\/\//i.test(href)) return link(href, expandLabel(text));
     if (/^(?:[a-z][a-z0-9+.-]*:|[?#]|\/\/|\\)/i.test(href)
         && !/^file:\/\//i.test(href) && !/^[a-z]:[/\\]/i.test(href)) return whole;
     return hold(`<span class="file-link"><button type="button" class="file-open" data-file="${href}"`
-      + ` title="Preview ${href}">${fileIcon(href)}${text}</button>`
+      + ` title="Preview ${href}">${fileIcon(href)}${expandLabel(text)}</button>`
       + `<button type="button" class="file-more" data-file="${href}"`
       + ` aria-label="File actions: ${href}" title="File actions" aria-haspopup="menu">⋯</button></span>`);
   }).replace(/&lt;(https?:\/\/(?:(?!&(?:lt|gt);)[^\s\u0000-\u0003])+)&gt;/gi, (_, href) => link(href, href));
-  s = bareWebLinks(s, link)
-       .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-       .replace(/(^|[^_\w])__([^_\n]+)__(?![_\w])/g, "$1<strong>$2</strong>")
-       .replace(/(^|[^*\w])\*([^*\s][^*\n]*)\*(?![*\w])/g, "$1<em>$2</em>")
-       .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
-       .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+  s = formatEmphasis(bareWebLinks(s, link))
        .replace(/\n/g, "<br>")
        .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
        .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
