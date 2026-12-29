@@ -1414,7 +1414,7 @@ class Agent:
                 if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
-                if last.code in NON_RETRYABLE_CODES:
+                if last.code in NON_RETRYABLE_CODES or _compaction.overflow(last):
                     raise last from None
                 # HTTP 5xx has already used its request retries. Only server advice permits another batch.
                 rate_limit = last.code in ("rate_limit_exceeded", "rate_limit_error")
