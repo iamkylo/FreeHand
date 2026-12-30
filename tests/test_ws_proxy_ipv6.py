@@ -60,3 +60,24 @@ def test_rejected_handshake_ignores_malformed_content_length(monkeypatch, conten
     assert failed.value.status == 403
     assert failed.value.body == "ws forbidden"
     assert sock.closed
+@pytest.mark.parametrize('proxy', [False, True])
+@pytest.mark.parametrize('initial', [wsclient.ssl.TLSVersion.MINIMUM_SUPPORTED, wsclient.ssl.TLSVersion.TLSv1_2,
+                                     wsclient.ssl.TLSVersion.TLSv1_3])
+def test_proxy_and_service_enforce_a_tls_floor(monkeypatch, proxy, initial):
+    class Wrapped(Exception):
+        pass
+
+    class Context:
+        minimum_version = initial
+
+        def wrap_socket(self, sock, server_hostname):
+            assert 'minimum_version' in vars(self)  # Each new context gets an explicit policy before the handshake.
+            assert self.minimum_version == max(initial, wsclient.ssl.TLSVersion.TLSv1_2)
+            assert server_hostname == ('proxy.example' if proxy else 'service.example')
+            raise Wrapped
+
+    monkeypatch.setattr(wsclient.ssl, 'create_default_context', Context)
+    monkeypatch.setattr(wsclient, 'connect_tcp', lambda *args, **kw: object())
+    monkeypatch.setattr(wsclient, '_proxy_for', lambda *args: 'https://proxy.example' if proxy else None)
+    with pytest.raises(Wrapped):
+        wsclient.WebSocket('wss://service.example/', {})
